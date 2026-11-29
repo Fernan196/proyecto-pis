@@ -1059,5 +1059,98 @@ describe('Pruebas Unitarias de la Capa Lógica - Motor de Juego (gameLogic)', ()
                 statusCode: 400
             });
         });
+
+        test('Error: jugarNope rechaza una ventana cuya fecha expiraEn ya venció y no consume la carta', async () => {
+            await gameModel.crearPartidaDatos({
+                codigoSala: 'NOPE06',
+                estado: 'WAITING_NOPE_WINDOW',
+                jugadores: [
+                    { userId: 'u1', username: 'p1', mano: ['DEFUSE'], vivo: true },
+                    { userId: 'u2', username: 'p2', mano: ['NOPE'], vivo: true }
+                ],
+                mazo: ['BOMB'],
+                descartes: ['SKIP'],
+                turnoActualIndex: 0,
+                turnoActualUserId: 'u1',
+                turnosPendientes: 1,
+                accionPendiente: {
+                    autorUserId: 'u1',
+                    autorUsername: 'p1',
+                    tipoCarta: 'SKIP',
+                    nopes: [],
+                    expiraEn: new Date(Date.now() - 1000).toISOString()
+                }
+            });
+
+            await expect(
+                gameLogic.jugarNope({ codigoSala: 'NOPE06', userId: 'u2' })
+            ).rejects.toMatchObject({
+                message: 'La ventana de ¡Alto ahí! ya se ha cerrado',
+                statusCode: 400
+            });
+
+            const partida = await gameLogic.obtenerPartida('NOPE06');
+            expect(partida.jugadores[1].mano).toEqual(['NOPE']);
+            expect(partida.accionPendiente.nopes).toEqual([]);
+        });
+
+        test('Recuperación tras reinicio: obtenerPartidaVistaJugador y obtenerSesionJuegoActiva resuelven una ventana NOPE expirada', async () => {
+            await gameModel.crearPartidaDatos({
+                codigoSala: 'NOPE07',
+                estado: 'WAITING_NOPE_WINDOW',
+                jugadores: [
+                    { userId: 'u1', username: 'p1', mano: ['DEFUSE'], vivo: true },
+                    { userId: 'u2', username: 'p2', mano: ['DEFUSE'], vivo: true }
+                ],
+                mazo: ['BOMB'],
+                descartes: ['SKIP'],
+                turnoActualIndex: 0,
+                turnoActualUserId: 'u1',
+                turnosPendientes: 1,
+                accionPendiente: {
+                    autorUserId: 'u1',
+                    autorUsername: 'p1',
+                    tipoCarta: 'SKIP',
+                    nopes: [],
+                    expiraEn: new Date(Date.now() - 1000).toISOString()
+                }
+            });
+
+            const vista = await gameLogic.obtenerPartidaVistaJugador({
+                codigoSala: 'NOPE07',
+                userId: 'u1'
+            });
+            expect(vista.estado).toBe('PLAYING');
+            expect(vista.accionPendiente).toBeNull();
+            expect(vista.turnoActualUserId).toBe('u2');
+
+            await gameModel.crearPartidaDatos({
+                codigoSala: 'NOPE08',
+                estado: 'WAITING_NOPE_WINDOW',
+                jugadores: [
+                    { userId: 'u3', username: 'p3', mano: ['DEFUSE'], vivo: true },
+                    { userId: 'u4', username: 'p4', mano: ['DEFUSE'], vivo: true }
+                ],
+                mazo: ['BOMB'],
+                descartes: ['SKIP'],
+                turnoActualIndex: 0,
+                turnoActualUserId: 'u3',
+                turnosPendientes: 1,
+                accionPendiente: {
+                    autorUserId: 'u3',
+                    autorUsername: 'p3',
+                    tipoCarta: 'SKIP',
+                    nopes: [],
+                    expiraEn: new Date(Date.now() - 1000).toISOString()
+                }
+            });
+
+            const sesion = await gameLogic.obtenerSesionJuegoActiva('u3');
+            expect(sesion.enCurso).toBe(true);
+            expect(sesion.tipo).toBe('PARTIDA');
+            expect(sesion.vistaJugador.estado).toBe('PLAYING');
+            expect(sesion.vistaJugador.accionPendiente).toBeNull();
+            expect(sesion.vistaJugador.turnoActualUserId).toBe('u4');
+        });
     });
 });

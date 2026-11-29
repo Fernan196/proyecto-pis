@@ -124,7 +124,7 @@ npm run dev
 
 ## 6. Ejecución de las Pruebas Automatizadas
 
-Las pruebas unitarias automatizadas están implementadas con **Jest** (`backend/logic/*.test.js` y `backend/services/*.test.js`, actualmente **82 pruebas** repartidas entre `userLogic.test.js`, `googleAuth.test.js`, `mailer.test.js`, `logger.test.js`, `roomLogic.test.js`, `gameLogic.test.js` y `socketManager.test.js`) y se ejecutan de forma secuencial (`jest --runInBand`) para evitar colisiones sobre la base de datos. Todas las suites cuentan con respaldo automático en memoria y dobles para servicios externos cuando no hay conexión MongoDB activa en local, y en CI se ejecutan además contra `mongo:6.0`:
+Las pruebas unitarias automatizadas están implementadas con **Jest** (`backend/logic/*.test.js` y `backend/services/*.test.js`, actualmente **86 pruebas** repartidas entre `userLogic.test.js`, `googleAuth.test.js`, `mailer.test.js`, `logger.test.js`, `roomLogic.test.js`, `gameLogic.test.js` y `socketManager.test.js`) y se ejecutan de forma secuencial (`jest --runInBand`) para evitar colisiones sobre la base de datos. Todas las suites cuentan con respaldo automático en memoria y dobles para servicios externos cuando no hay conexión MongoDB activa en local, y en CI se ejecutan además contra `mongo:6.0`:
 
 ```bash
 # Desde la raíz del repositorio (comando único):

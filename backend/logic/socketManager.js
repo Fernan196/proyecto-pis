@@ -117,6 +117,26 @@ function emitirVentanaNope(codigoSala, accionPendiente) {
 }
 
 /**
+ * Difunde los eventos resultantes de resolver una ventana de ¡Alto ahí!.
+ */
+function emitirResultadoResolucionNope(resultado) {
+    if (!resultado?.partida) return;
+    if (resultado.evento === 'VISION_FUTURO') {
+        emitirCartasFuturoPrivadas(
+            resultado.autorUserId,
+            resultado.partida.codigoSala,
+            resultado.cartasFuturo
+        );
+    }
+
+    emitirEstadoPartidaPorJugador(resultado.partida, {
+        evento: resultado.evento,
+        tipoCarta: resultado.tipoCarta,
+        actorUserId: resultado.autorUserId
+    });
+}
+
+/**
  * Programa (o reinicia) el temporizador de resolución automática de la ventana de ¡Alto ahí!.
  */
 function programarResolucionNope(codigoSala, duracionMs = gameLogic.DURACION_VENTANA_NOPE_MS) {
@@ -131,24 +151,27 @@ function programarResolucionNope(codigoSala, duracionMs = gameLogic.DURACION_VEN
     const timer = setTimeout(async () => {
         temporizadoresNope.delete(codigo);
         try {
-            const resultado = await gameLogic.resolverAccionPendiente({
-                codigoSala: codigo,
-                forzar: true
-            });
-
-            if (resultado.evento === 'VISION_FUTURO') {
-                emitirCartasFuturoPrivadas(
-                    resultado.autorUserId,
-                    resultado.partida.codigoSala,
-                    resultado.cartasFuturo
-                );
+            const partida = await gameLogic.obtenerPartida(codigo);
+            if (partida.estado !== 'WAITING_NOPE_WINDOW' || !partida.accionPendiente) {
+                return;
             }
 
-            emitirEstadoPartidaPorJugador(resultado.partida, {
-                evento: resultado.evento,
-                tipoCarta: resultado.tipoCarta,
-                actorUserId: resultado.autorUserId
+            const expira = partida.accionPendiente.expiraEn
+                ? new Date(partida.accionPendiente.expiraEn).getTime()
+                : null;
+            const restante = expira !== null && !Number.isNaN(expira) ? expira - Date.now() : 0;
+            if (restante > 0) {
+                if (!temporizadoresNope.has(codigo)) {
+                    programarResolucionNope(codigo, restante);
+                }
+                return;
+            }
+
+            const resultado = await gameLogic.resolverAccionPendiente({
+                codigoSala: codigo,
+                forzar: false
             });
+            emitirResultadoResolucionNope(resultado);
         } catch (err) {
             logger.registrarError('NOPE_RESOLUCION_ERROR', err, { codigoSala: codigo });
         }
@@ -185,10 +208,28 @@ function configurarSocketIO(io) {
 
                 if (sala.estado === 'IN_PROGRESS') {
                     try {
-                        const vistaJugador = await gameLogic.obtenerPartidaVistaJugador({
-                            codigoSala: codigoNorm,
-                            userId
-                        });
+                        let partida = await gameLogic.obtenerPartida(codigoNorm);
+                        const resolucion = await gameLogic.resolverVentanaNopeSiExpirada(partida);
+
+                        if (resolucion?.partida) {
+                            cancelarTemporizadorNope(codigoNorm);
+                            emitirResultadoResolucionNope(resolucion);
+                            partida = resolucion.partida;
+                        } else if (
+                            partida.estado === 'WAITING_NOPE_WINDOW' &&
+                            partida.accionPendiente &&
+                            !temporizadoresNope.has(codigoNorm)
+                        ) {
+                            const expira = partida.accionPendiente.expiraEn
+                                ? new Date(partida.accionPendiente.expiraEn).getTime()
+                                : null;
+                            const restante = expira !== null && !Number.isNaN(expira) ? expira - Date.now() : 0;
+                            if (restante > 0) {
+                                programarResolucionNope(codigoNorm, restante);
+                            }
+                        }
+
+                        const vistaJugador = gameLogic.obtenerVistaJugador(partida, userId);
                         socket.emit('game:state', { evento: 'SYNC', vistaJugador });
                     } catch (err) {
                         // La partida aún puede no estar creada en transiciones rápidas

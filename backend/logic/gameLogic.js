@@ -525,7 +525,11 @@ function obtenerVistaJugador(partida, userId) {
  * Obtiene una partida existente filtrada como vista segura para el jugador solicitante.
  */
 async function obtenerPartidaVistaJugador({ codigoSala, userId }) {
-    const partida = await obtenerPartida(codigoSala);
+    let partida = await obtenerPartida(codigoSala);
+    const resolucion = await resolverVentanaNopeSiExpirada(partida);
+    if (resolucion?.partida) {
+        partida = resolucion.partida;
+    }
     return obtenerVistaJugador(partida, userId);
 }
 
@@ -760,6 +764,13 @@ async function jugarNope({ codigoSala, userId, duracionVentanaMs = DURACION_VENT
         throw crearErrorHttp('No hay ninguna acción activa que se pueda cancelar con ¡Alto ahí!', 400);
     }
 
+    const expira = partida.accionPendiente.expiraEn
+        ? new Date(partida.accionPendiente.expiraEn).getTime()
+        : null;
+    if (expira !== null && !Number.isNaN(expira) && Date.now() > expira) {
+        throw crearErrorHttp('La ventana de ¡Alto ahí! ya se ha cerrado', 400);
+    }
+
     const jugadores = partida.jugadores.map(j => ({ ...j, mano: [...j.mano] }));
     const jugador = jugadores.find(j => String(j.userId) === String(userId));
     if (!jugador || !jugador.vivo) {
@@ -862,6 +873,25 @@ async function resolverAccionPendiente({ codigoSala, forzar = false, rng = Math.
 }
 
 /**
+ * Resuelve perezosamente una ventana de ¡Alto ahí! si su expiración ya venció
+ * (por ejemplo, tras un reinicio del servidor que haya perdido el temporizador en memoria).
+ */
+async function resolverVentanaNopeSiExpirada(partida) {
+    if (!partida || partida.estado !== 'WAITING_NOPE_WINDOW' || !partida.accionPendiente) {
+        return null;
+    }
+
+    const expira = partida.accionPendiente.expiraEn
+        ? new Date(partida.accionPendiente.expiraEn).getTime()
+        : null;
+    if (expira === null || Number.isNaN(expira) || Date.now() < expira) {
+        return null;
+    }
+
+    return await resolverAccionPendiente({ codigoSala: partida.codigoSala, forzar: false });
+}
+
+/**
  * Recupera la sesión de juego activa de un usuario (partida en curso o sala en espera)
  * para restaurar su estado tras recargar el navegador.
  */
@@ -870,8 +900,12 @@ async function obtenerSesionJuegoActiva(userId) {
         throw crearErrorHttp('El identificador del usuario es obligatorio', 400);
     }
 
-    const partida = await gameModel.buscarPartidaActivaPorJugador(userId);
+    let partida = await gameModel.buscarPartidaActivaPorJugador(userId);
     if (partida) {
+        const resolucion = await resolverVentanaNopeSiExpirada(partida);
+        if (resolucion?.partida) {
+            partida = resolucion.partida;
+        }
         const sala = await roomModel.buscarPorCodigo(partida.codigoSala);
         return {
             enCurso: true,
@@ -919,5 +953,6 @@ module.exports = {
     reinsertarBomba,
     jugarCarta,
     jugarNope,
-    resolverAccionPendiente
+    resolverAccionPendiente,
+    resolverVentanaNopeSiExpirada
 };
