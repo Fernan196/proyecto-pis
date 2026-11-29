@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const socketManager = require('./socketManager');
 const gameModel = require('../data/gameModel');
+const roomModel = require('../data/roomModel');
 
 function crearMockIO() {
     const middlewares = [];
@@ -61,10 +62,17 @@ describe('Pruebas Unitarias de Tiempo Real (socketManager)', () => {
 
     beforeEach(async () => {
         await gameModel.limpiarPartidas();
+        await roomModel.limpiarSalas();
+    });
+
+    afterEach(() => {
+        socketManager.limpiarTemporizadoresNope();
+        jest.useRealTimers();
     });
 
     afterAll(async () => {
         await gameModel.limpiarPartidas();
+        await roomModel.limpiarSalas();
         process.env.JWT_SECRET = secretOriginal;
         consoleLogSpy.mockRestore();
     });
@@ -139,7 +147,8 @@ describe('Pruebas Unitarias de Tiempo Real (socketManager)', () => {
         expect(eventoU2.data.vistaJugador.jugadores[0].mano).toBeUndefined();
     });
 
-    test('Evento game:play_card con SEE_FUTURE emite game:future_cards en privado y game:state a todos', async () => {
+    test('Evento game:play_card con SEE_FUTURE abre ventana NOPE y tras 5 s emite game:future_cards en privado', async () => {
+        jest.useFakeTimers();
         const io = crearMockIO();
         socketManager.configurarSocketIO(io);
 
@@ -164,15 +173,72 @@ describe('Pruebas Unitarias de Tiempo Real (socketManager)', () => {
         const ack = jest.fn();
         await socketU1._events['game:play_card']({ codigoSala: 'SOCK02', tipoCarta: 'SEE_FUTURE' }, ack);
 
-        expect(ack).toHaveBeenCalledWith(expect.objectContaining({ ok: true, evento: 'VISION_FUTURO' }));
+        expect(ack).toHaveBeenCalledWith(expect.objectContaining({ ok: true, evento: 'VENTANA_NOPE_ABIERTA' }));
+        expect(io._emittedRooms['room:SOCK02'].map(m => m.event)).toContain('game:nope_window');
+
+        await jest.advanceTimersByTimeAsync(5000);
 
         const mensajesU1 = io._emittedRooms['user:u1'].map(m => m.event);
         const mensajesU2 = io._emittedRooms['user:u2'].map(m => m.event);
 
         expect(mensajesU1).toContain('game:future_cards');
         expect(mensajesU1).toContain('game:state');
-        expect(mensajesU2).toEqual(['game:state']);
-        expect(io._emittedRooms['user:u1'][0].data.cartasFuturo).toEqual(['BOMB', 'SKIP', 'FAVOR']);
+        expect(mensajesU2.every(e => e === 'game:state')).toBe(true);
+        const eventoFuturo = io._emittedRooms['user:u1'].find(m => m.event === 'game:future_cards');
+        expect(eventoFuturo.data.cartasFuturo).toEqual(['BOMB', 'SKIP', 'FAVOR']);
+    });
+
+    test('Evento game:nope reinicia el temporizador de 5 s y cancela la acción al vencer', async () => {
+        jest.useFakeTimers();
+        const io = crearMockIO();
+        socketManager.configurarSocketIO(io);
+
+        await gameModel.crearPartidaDatos({
+            codigoSala: 'SOCK04',
+            estado: 'PLAYING',
+            jugadores: [
+                { userId: 'u1', username: 'p1', mano: ['ATTACK'], vivo: true },
+                { userId: 'u2', username: 'p2', mano: ['NOPE', 'DEFUSE'], vivo: true }
+            ],
+            mazo: ['SKIP', 'BOMB'],
+            descartes: [],
+            turnoActualIndex: 0,
+            turnoActualUserId: 'u1',
+            turnosPendientes: 1
+        });
+
+        const socketU1 = crearMockSocket({ id: 'u1', username: 'p1' });
+        const socketU2 = crearMockSocket({ id: 'u2', username: 'p2' });
+        io._handlers.connection(socketU1);
+        io._handlers.connection(socketU2);
+
+        const ackPlay = jest.fn();
+        await socketU1._events['game:play_card']({ codigoSala: 'SOCK04', tipoCarta: 'ATTACK' }, ackPlay);
+        expect(ackPlay).toHaveBeenCalledWith(expect.objectContaining({ ok: true, evento: 'VENTANA_NOPE_ABIERTA' }));
+
+        await jest.advanceTimersByTimeAsync(3000);
+        const partidaAntesNope = await gameModel.buscarPorCodigoSala('SOCK04');
+        expect(partidaAntesNope.estado).toBe('WAITING_NOPE_WINDOW');
+
+        const ackNope = jest.fn();
+        await socketU2._events['game:nope']({ codigoSala: 'SOCK04' }, ackNope);
+        expect(ackNope).toHaveBeenCalledWith(expect.objectContaining({
+            ok: true,
+            evento: 'NOPE_JUGADO',
+            canceladaActualmente: true
+        }));
+
+        await jest.advanceTimersByTimeAsync(3000);
+        const partidaMitadReinicio = await gameModel.buscarPorCodigoSala('SOCK04');
+        expect(partidaMitadReinicio.estado).toBe('WAITING_NOPE_WINDOW');
+
+        await jest.advanceTimersByTimeAsync(2000);
+        const partidaResuelta = await gameModel.buscarPorCodigoSala('SOCK04');
+        expect(partidaResuelta.estado).toBe('PLAYING');
+        expect(partidaResuelta.turnoActualUserId).toBe('u1');
+
+        const ultimoEstadoU1 = io._emittedRooms['user:u1'].filter(m => m.event === 'game:state').pop();
+        expect(ultimoEstadoU1.data.evento).toBe('ACCION_CANCELADA_POR_NOPE');
     });
 
     test('Evento game:draw_card procesa el robo de carta, emite game:state y responde ok en ack', async () => {
@@ -220,5 +286,119 @@ describe('Pruebas Unitarias de Tiempo Real (socketManager)', () => {
         expect(io._emittedRooms.lobby).toEqual([
             { event: 'lobby:updated', data: salas }
         ]);
+    });
+
+    test('room:subscribe resuelve automáticamente una ventana NOPE expirada tras un reinicio', async () => {
+        const io = crearMockIO();
+        socketManager.configurarSocketIO(io);
+
+        await roomModel.crearSalaDatos({
+            codigo: 'SOCK05',
+            nombre: 'Sala Recuperacion',
+            hostId: 'u1',
+            hostUsername: 'p1',
+            maxJugadores: 2,
+            estado: 'IN_PROGRESS',
+            jugadores: [
+                { userId: 'u1', username: 'p1' },
+                { userId: 'u2', username: 'p2' }
+            ]
+        });
+
+        await gameModel.crearPartidaDatos({
+            codigoSala: 'SOCK05',
+            estado: 'WAITING_NOPE_WINDOW',
+            jugadores: [
+                { userId: 'u1', username: 'p1', mano: ['DEFUSE'], vivo: true },
+                { userId: 'u2', username: 'p2', mano: ['DEFUSE'], vivo: true }
+            ],
+            mazo: ['BOMB', 'SKIP', 'FAVOR', 'CAT_1'],
+            descartes: ['SEE_FUTURE'],
+            turnoActualIndex: 0,
+            turnoActualUserId: 'u1',
+            turnosPendientes: 1,
+            accionPendiente: {
+                autorUserId: 'u1',
+                autorUsername: 'p1',
+                tipoCarta: 'SEE_FUTURE',
+                nopes: [],
+                expiraEn: new Date(Date.now() - 1500).toISOString()
+            }
+        });
+
+        const socketU1 = crearMockSocket({ id: 'u1', username: 'p1' });
+        io._handlers.connection(socketU1);
+
+        const ack = jest.fn();
+        await socketU1._events['room:subscribe']({ codigo: 'SOCK05' }, ack);
+
+        expect(ack).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+        const partidaActual = await gameModel.buscarPorCodigoSala('SOCK05');
+        expect(partidaActual.estado).toBe('PLAYING');
+        expect(partidaActual.accionPendiente).toBeNull();
+        expect(io._emittedRooms['user:u1'].map(m => m.event)).toContain('game:future_cards');
+        expect(io._emittedRooms['user:u1'].map(m => m.event)).toContain('game:state');
+        expect(socketU1._selfEmitted[0]).toMatchObject({
+            event: 'game:state',
+            data: { evento: 'SYNC' }
+        });
+        expect(socketU1._selfEmitted[0].data.vistaJugador.estado).toBe('PLAYING');
+    });
+
+    test('room:subscribe reprograma el temporizador restante si una ventana NOPE activa quedó huérfana tras reinicio', async () => {
+        jest.useFakeTimers();
+        const io = crearMockIO();
+        socketManager.configurarSocketIO(io);
+
+        await roomModel.crearSalaDatos({
+            codigo: 'SOCK06',
+            nombre: 'Sala Ventana Viva',
+            hostId: 'u1',
+            hostUsername: 'p1',
+            maxJugadores: 2,
+            estado: 'IN_PROGRESS',
+            jugadores: [
+                { userId: 'u1', username: 'p1' },
+                { userId: 'u2', username: 'p2' }
+            ]
+        });
+
+        await gameModel.crearPartidaDatos({
+            codigoSala: 'SOCK06',
+            estado: 'WAITING_NOPE_WINDOW',
+            jugadores: [
+                { userId: 'u1', username: 'p1', mano: ['DEFUSE'], vivo: true },
+                { userId: 'u2', username: 'p2', mano: ['DEFUSE'], vivo: true }
+            ],
+            mazo: ['BOMB'],
+            descartes: ['SKIP'],
+            turnoActualIndex: 0,
+            turnoActualUserId: 'u1',
+            turnosPendientes: 1,
+            accionPendiente: {
+                autorUserId: 'u1',
+                autorUsername: 'p1',
+                tipoCarta: 'SKIP',
+                nopes: [],
+                expiraEn: new Date(Date.now() + 2000).toISOString()
+            }
+        });
+
+        const socketU2 = crearMockSocket({ id: 'u2', username: 'p2' });
+        io._handlers.connection(socketU2);
+
+        const ack = jest.fn();
+        await socketU2._events['room:subscribe']({ codigo: 'SOCK06' }, ack);
+        expect(ack).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+
+        await jest.advanceTimersByTimeAsync(1999);
+        const partidaAntes = await gameModel.buscarPorCodigoSala('SOCK06');
+        expect(partidaAntes.estado).toBe('WAITING_NOPE_WINDOW');
+
+        await jest.advanceTimersByTimeAsync(1);
+        const partidaResuelta = await gameModel.buscarPorCodigoSala('SOCK06');
+        expect(partidaResuelta.estado).toBe('PLAYING');
+        expect(partidaResuelta.accionPendiente).toBeNull();
+        expect(partidaResuelta.turnoActualUserId).toBe('u2');
     });
 });
