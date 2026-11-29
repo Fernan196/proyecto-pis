@@ -66,3 +66,8 @@ export function jugarNopeSocket(datos, callback) {
     if (!socketInstance) return;
     socketInstance.emit('game:nope', datos, callback);
 }
+
+export function abandonarPartidaSocket(datos, callback) {
+    if (!socketInstance) return;
+    socketInstance.emit('game:leave', datos, callback);
+}

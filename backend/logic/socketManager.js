@@ -256,7 +256,9 @@ function configurarSocketIO(io) {
                     codigoSala: payload?.codigoSala,
                     userId,
                     tipoCarta: payload?.tipoCarta,
-                    objetivoUserId: payload?.objetivoUserId
+                    objetivoUserId: payload?.objetivoUserId,
+                    cantidad: payload?.cantidad,
+                    cartaPedida: payload?.cartaPedida
                 });
 
                 if (resultado.evento === 'VENTANA_NOPE_ABIERTA') {
@@ -338,6 +340,32 @@ function configurarSocketIO(io) {
                     userId,
                     posicionBomba: payload?.posicionBomba
                 });
+
+                emitirEstadoPartidaPorJugador(resultado.partida, {
+                    evento: resultado.evento,
+                    actorUserId: userId
+                });
+
+                ack?.({
+                    ok: true,
+                    ...resultado,
+                    vistaJugador: gameLogic.obtenerVistaJugador(resultado.partida, userId)
+                });
+            } catch (err) {
+                ack?.({ ok: false, error: err.message });
+            }
+        });
+
+        socket.on('game:leave', async (payload = {}, ack) => {
+            try {
+                const resultado = await gameLogic.abandonarPartida({
+                    codigoSala: payload?.codigoSala,
+                    userId
+                });
+
+                if (resultado.partida.estado !== 'WAITING_NOPE_WINDOW') {
+                    cancelarTemporizadorNope(resultado.partida.codigoSala);
+                }
 
                 emitirEstadoPartidaPorJugador(resultado.partida, {
                     evento: resultado.evento,

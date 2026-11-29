@@ -19,10 +19,16 @@ export const INFO_CARTAS = {
         descripcion: 'Termina tu turno actual sin robar carta del mazo.',
         color: '#38bdf8'
     },
+    REVERSE: {
+        nombre: 'Giro Gatuno',
+        categoria: 'ACCIÓN',
+        descripcion: 'Invierte el sentido de los turnos y termina 1 turno sin robar.',
+        color: '#06b6d4'
+    },
     ATTACK: {
         nombre: 'Emboscada Felina',
         categoria: 'ACCIÓN',
-        descripcion: 'Termina sin robar y obliga al siguiente a jugar 2 turnos.',
+        descripcion: 'Termina sin robar y acumula +2 turnos al siguiente jugador.',
         color: '#f97316'
     },
     SEE_FUTURE: {
@@ -43,28 +49,34 @@ export const INFO_CARTAS = {
         descripcion: 'Elige a un rival vivo y róbale 1 carta aleatoria.',
         color: '#ec4899'
     },
+    NOPE: {
+        nombre: '¡Alto ahí!',
+        categoria: 'REACCIÓN',
+        descripcion: 'Cancela cualquier carta en ventana de reacción o reactívala (¡Yup!).',
+        color: '#f43f5e'
+    },
     CAT_1: {
         nombre: 'Michi Cósmico',
-        categoria: 'PAREJA MICHI',
-        descripcion: 'Juega 2 iguales para robar 1 carta aleatoria a un rival.',
+        categoria: 'COMBO MICHI',
+        descripcion: 'Pareja (2x): roba 1 al azar. Trío (3x): pide una carta concreta.',
         color: '#818cf8'
     },
     CAT_2: {
         nombre: 'Michi Ninja',
-        categoria: 'PAREJA MICHI',
-        descripcion: 'Juega 2 iguales para robar 1 carta aleatoria a un rival.',
+        categoria: 'COMBO MICHI',
+        descripcion: 'Pareja (2x): roba 1 al azar. Trío (3x): pide una carta concreta.',
         color: '#94a3b8'
     },
     CAT_3: {
         nombre: 'Michi Pirata',
-        categoria: 'PAREJA MICHI',
-        descripcion: 'Juega 2 iguales para robar 1 carta aleatoria a un rival.',
+        categoria: 'COMBO MICHI',
+        descripcion: 'Pareja (2x): roba 1 al azar. Trío (3x): pide una carta concreta.',
         color: '#f59e0b'
     },
     CAT_4: {
         nombre: 'Michi Zombie',
-        categoria: 'PAREJA MICHI',
-        descripcion: 'Juega 2 iguales para robar 1 carta aleatoria a un rival.',
+        categoria: 'COMBO MICHI',
+        descripcion: 'Pareja (2x): roba 1 al azar. Trío (3x): pide una carta concreta.',
         color: '#84cc16'
     }
 };
@@ -100,6 +112,24 @@ function IlustracionCarta({ tipo, color }) {
                     <polyline points="42 36 48 41 53 34" />
                     <circle cx="30" cy="22" r="7" fill={`${color}22`} />
                     <path d="M25 17 L24 12 L29 15 M35 17 L36 12 L31 15" />
+                </svg>
+            );
+        case 'REVERSE':
+            return (
+                <svg viewBox="0 0 64 64" fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M18 24 A16 16 0 0 1 48 22" fill={`${color}18`} />
+                    <polyline points="42 22 49 23 48 16" />
+                    <path d="M46 40 A16 16 0 0 1 16 42" fill={`${color}18`} />
+                    <polyline points="22 42 15 41 16 48" />
+                    <circle cx="32" cy="32" r="6" fill={`${color}22`} />
+                </svg>
+            );
+        case 'NOPE':
+            return (
+                <svg viewBox="0 0 64 64" fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <polygon points="23,12 41,12 52,23 52,41 41,52 23,52 12,41 12,23" fill={`${color}22`} />
+                    <path d="M24 38 V23 M30 35 V19 M36 35 V21 M42 37 V25" />
+                    <path d="M24 38 C24 44 42 44 42 37" />
                 </svg>
             );
         case 'ATTACK':

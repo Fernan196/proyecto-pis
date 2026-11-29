@@ -81,9 +81,11 @@ describe('Pruebas Unitarias de la Capa Lógica - Motor de Juego (gameLogic)', ()
             const bombasEnMazo = mazo.filter(c => c === 'BOMB').length;
             const defusesEnMazo = mazo.filter(c => c === 'DEFUSE').length;
             const nopesTotales = [...manosJugadores.flat(), ...mazo].filter(c => c === 'NOPE').length;
+            const reversesTotales = [...manosJugadores.flat(), ...mazo].filter(c => c === 'REVERSE').length;
             expect(bombasEnMazo).toBe(n - 1);
             expect(defusesEnMazo).toBe(2);
             expect(nopesTotales).toBe(5);
+            expect(reversesTotales).toBe(4);
         }
 
         const sala = await roomLogic.crearSala({
@@ -1151,6 +1153,304 @@ describe('Pruebas Unitarias de la Capa Lógica - Motor de Juego (gameLogic)', ()
             expect(sesion.vistaJugador.estado).toBe('PLAYING');
             expect(sesion.vistaJugador.accionPendiente).toBeNull();
             expect(sesion.vistaJugador.turnoActualUserId).toBe('u4');
+        });
+    });
+
+    describe('Reglas avanzadas (REVERSE, ATTACK acumulable, combo 3x gatos y abandono limpio)', () => {
+        test('REVERSE invierte el sentido de giro en 3 jugadores, consume solo 1 turno bajo ATTACK y puede cancelarse con NOPE', async () => {
+            await gameModel.crearPartidaDatos({
+                codigoSala: 'ADV001',
+                estado: 'PLAYING',
+                jugadores: [
+                    { userId: 'u1', username: 'p1', mano: ['REVERSE', 'REVERSE'], vivo: true },
+                    { userId: 'u2', username: 'p2', mano: ['NOPE', 'SKIP'], vivo: true },
+                    { userId: 'u3', username: 'p3', mano: ['REVERSE'], vivo: true }
+                ],
+                mazo: ['BOMB', 'BOMB'],
+                descartes: [],
+                turnoActualIndex: 0,
+                turnoActualUserId: 'u1',
+                turnosPendientes: 1,
+                direccionTurno: 1
+            });
+
+            // u1 juega REVERSE -> sentido pasa a -1 y turno pasa hacia atrás a u3
+            await gameLogic.jugarCarta({ codigoSala: 'ADV001', userId: 'u1', tipoCarta: 'REVERSE' });
+            const res1 = await gameLogic.resolverAccionPendiente({ codigoSala: 'ADV001', forzar: true });
+            expect(res1.evento).toBe('CARTA_JUGADA');
+            expect(res1.tipoCarta).toBe('REVERSE');
+            expect(res1.partida.direccionTurno).toBe(-1);
+            expect(res1.partida.turnoActualUserId).toBe('u3');
+
+            // u3 bajo ATTACK (turnosPendientes: 2) juega REVERSE -> vuelve a direccion 1 pero solo consume 1 turno (sigue u3 con 1 turno pendiente)
+            await gameModel.actualizarPartidaDatos('ADV001', { turnosPendientes: 2 });
+            await gameLogic.jugarCarta({ codigoSala: 'ADV001', userId: 'u3', tipoCarta: 'REVERSE' });
+            const res2 = await gameLogic.resolverAccionPendiente({ codigoSala: 'ADV001', forzar: true });
+            expect(res2.partida.direccionTurno).toBe(1);
+            expect(res2.partida.turnoActualUserId).toBe('u3');
+            expect(res2.partida.turnosPendientes).toBe(1);
+
+            // Robo seguro de u3 pasa el turno hacia u1 (sentido +1); luego u1 juega REVERSE y u2 lo cancela con NOPE
+            await gameModel.actualizarPartidaDatos('ADV001', { mazo: ['CAT_1', 'BOMB', 'BOMB'] });
+            await gameLogic.robarCarta({ codigoSala: 'ADV001', userId: 'u3' });
+            await gameLogic.jugarCarta({ codigoSala: 'ADV001', userId: 'u1', tipoCarta: 'REVERSE' });
+            await gameLogic.jugarNope({ codigoSala: 'ADV001', userId: 'u2' });
+            const cancelada = await gameLogic.resolverAccionPendiente({ codigoSala: 'ADV001', forzar: true });
+            expect(cancelada.evento).toBe('ACCION_CANCELADA_POR_NOPE');
+            expect(cancelada.partida.direccionTurno).toBe(1);
+            expect(cancelada.partida.turnoActualUserId).toBe('u1');
+        });
+
+        test('ATTACK es acumulable (2 -> 4 -> 6 turnos) respetando el sentido de turno activo', async () => {
+            await gameModel.crearPartidaDatos({
+                codigoSala: 'ADV002',
+                estado: 'PLAYING',
+                jugadores: [
+                    { userId: 'u1', username: 'p1', mano: ['ATTACK'], vivo: true },
+                    { userId: 'u2', username: 'p2', mano: ['ATTACK'], vivo: true },
+                    { userId: 'u3', username: 'p3', mano: ['ATTACK'], vivo: true }
+                ],
+                mazo: ['BOMB', 'BOMB'],
+                descartes: [],
+                turnoActualIndex: 0,
+                turnoActualUserId: 'u1',
+                turnosPendientes: 1,
+                direccionTurno: 1
+            });
+
+            await gameLogic.jugarCarta({ codigoSala: 'ADV002', userId: 'u1', tipoCarta: 'ATTACK' });
+            const tras1 = await gameLogic.resolverAccionPendiente({ codigoSala: 'ADV002', forzar: true });
+            expect(tras1.partida.turnoActualUserId).toBe('u2');
+            expect(tras1.partida.turnosPendientes).toBe(2);
+
+            await gameLogic.jugarCarta({ codigoSala: 'ADV002', userId: 'u2', tipoCarta: 'ATTACK' });
+            const tras2 = await gameLogic.resolverAccionPendiente({ codigoSala: 'ADV002', forzar: true });
+            expect(tras2.partida.turnoActualUserId).toBe('u3');
+            expect(tras2.partida.turnosPendientes).toBe(4);
+
+            await gameLogic.jugarCarta({ codigoSala: 'ADV002', userId: 'u3', tipoCarta: 'ATTACK' });
+            const tras3 = await gameLogic.resolverAccionPendiente({ codigoSala: 'ADV002', forzar: true });
+            expect(tras3.partida.turnoActualUserId).toBe('u1');
+            expect(tras3.partida.turnosPendientes).toBe(6);
+        });
+
+        test('Combo de 3 cartas iguales de Michi roba la carta concreta solicitada (incluyendo DEFUSE o NOPE)', async () => {
+            await gameModel.crearPartidaDatos({
+                codigoSala: 'ADV003',
+                estado: 'PLAYING',
+                jugadores: [
+                    { userId: 'u1', username: 'p1', mano: ['CAT_1', 'CAT_1', 'CAT_1'], vivo: true },
+                    { userId: 'u2', username: 'p2', mano: ['SKIP', 'DEFUSE', 'NOPE'], vivo: true }
+                ],
+                mazo: ['BOMB'],
+                descartes: [],
+                turnoActualIndex: 0,
+                turnoActualUserId: 'u1',
+                turnosPendientes: 1
+            });
+
+            const abierta = await gameLogic.jugarCarta({
+                codigoSala: 'ADV003',
+                userId: 'u1',
+                tipoCarta: 'CAT_1',
+                objetivoUserId: 'u2',
+                cantidad: 3,
+                cartaPedida: 'DEFUSE'
+            });
+            expect(abierta.accionPendiente).toMatchObject({
+                tipoCarta: 'CAT_1',
+                cantidad: 3,
+                cartaPedida: 'DEFUSE'
+            });
+
+            const resuelta = await gameLogic.resolverAccionPendiente({ codigoSala: 'ADV003', forzar: true });
+            expect(resuelta.evento).toBe('CARTA_ROBADA_RIVAL');
+            expect(resuelta.cantidad).toBe(3);
+            expect(resuelta.cartaPedida).toBe('DEFUSE');
+            expect(resuelta.cartaRobadaRival).toBe('DEFUSE');
+            expect(resuelta.partida.jugadores[0].mano).toEqual(['DEFUSE']);
+            expect(resuelta.partida.jugadores[1].mano).toEqual(['SKIP', 'NOPE']);
+            expect(resuelta.partida.descartes).toEqual(['CAT_1', 'CAT_1', 'CAT_1']);
+        });
+
+        test('Combo de 3 Michis pierde las 3 cartas si el rival no tiene la pedida y rechaza pedir BOMB o copias insuficientes', async () => {
+            await gameModel.crearPartidaDatos({
+                codigoSala: 'ADV004',
+                estado: 'PLAYING',
+                jugadores: [
+                    { userId: 'u1', username: 'p1', mano: ['CAT_2', 'CAT_2', 'CAT_2'], vivo: true },
+                    { userId: 'u2', username: 'p2', mano: ['SKIP'], vivo: true }
+                ],
+                mazo: ['BOMB'],
+                descartes: [],
+                turnoActualIndex: 0,
+                turnoActualUserId: 'u1',
+                turnosPendientes: 1
+            });
+
+            await expect(
+                gameLogic.jugarCarta({
+                    codigoSala: 'ADV004',
+                    userId: 'u1',
+                    tipoCarta: 'CAT_2',
+                    objetivoUserId: 'u2',
+                    cantidad: 3,
+                    cartaPedida: 'BOMB'
+                })
+            ).rejects.toMatchObject({ statusCode: 400 });
+
+            await gameLogic.jugarCarta({
+                codigoSala: 'ADV004',
+                userId: 'u1',
+                tipoCarta: 'CAT_2',
+                objetivoUserId: 'u2',
+                cantidad: 3,
+                cartaPedida: 'ATTACK'
+            });
+
+            const resuelta = await gameLogic.resolverAccionPendiente({ codigoSala: 'ADV004', forzar: true });
+            expect(resuelta.cartaRobadaRival).toBeNull();
+            expect(resuelta.partida.jugadores[0].mano).toEqual([]);
+            expect(resuelta.partida.jugadores[1].mano).toEqual(['SKIP']);
+            expect(resuelta.partida.descartes).toEqual(['CAT_2', 'CAT_2', 'CAT_2']);
+
+            await expect(
+                gameLogic.jugarCarta({
+                    codigoSala: 'ADV004',
+                    userId: 'u1',
+                    tipoCarta: 'CAT_2',
+                    objetivoUserId: 'u2',
+                    cantidad: 3,
+                    cartaPedida: 'SKIP'
+                })
+            ).rejects.toMatchObject({
+                message: 'Necesitas 3 cartas iguales de Michi para jugar el combo triple',
+                statusCode: 400
+            });
+        });
+
+        test('Abandono limpio en 3 jugadores descarta mano, retira la última BOMB preservando el inicio del mazo y avanza turno', async () => {
+            await gameModel.crearPartidaDatos({
+                codigoSala: 'ADV005',
+                estado: 'PLAYING',
+                jugadores: [
+                    { userId: 'u1', username: 'p1', mano: ['SKIP', 'ATTACK'], vivo: true },
+                    { userId: 'u2', username: 'p2', mano: ['DEFUSE'], vivo: true },
+                    { userId: 'u3', username: 'p3', mano: ['NOPE'], vivo: true }
+                ],
+                mazo: ['BOMB', 'SEE_FUTURE', 'CAT_1', 'BOMB', 'SHUFFLE'],
+                descartes: [],
+                turnoActualIndex: 0,
+                turnoActualUserId: 'u1',
+                turnosPendientes: 1
+            });
+
+            const res = await gameLogic.abandonarPartida({ codigoSala: 'ADV005', userId: 'u1' });
+            expect(res.evento).toBe('JUGADOR_ABANDONO');
+            expect(res.partida.estado).toBe('PLAYING');
+            expect(res.partida.jugadores[0].vivo).toBe(false);
+            expect(res.partida.jugadores[0].mano).toEqual([]);
+            expect(res.partida.turnoActualUserId).toBe('u2');
+            // Mantiene el primer BOMB y las cartas superiores vistas por SEE_FUTURE; retira solo el último BOMB
+            expect(res.partida.mazo).toEqual(['BOMB', 'SEE_FUTURE', 'CAT_1', 'SHUFFLE']);
+            expect(res.partida.descartes).toEqual(['SKIP', 'ATTACK', 'BOMB']);
+        });
+
+        test('Abandono limpio con 2 jugadores vivos finaliza la partida, declara ganador y registra estadísticas', async () => {
+            await roomModel.crearSalaDatos({
+                codigo: 'ADV006',
+                nombre: 'Sala Abandono Final',
+                hostId: 'u1',
+                hostUsername: 'abandona',
+                maxJugadores: 2,
+                estado: 'IN_PROGRESS',
+                jugadores: [
+                    { userId: 'u1', username: 'abandona' },
+                    { userId: 'u2', username: 'vencedor' }
+                ]
+            });
+
+            await gameModel.crearPartidaDatos({
+                codigoSala: 'ADV006',
+                estado: 'PLAYING',
+                jugadores: [
+                    { userId: 'u1', username: 'abandona', mano: ['FAVOR'], vivo: true },
+                    { userId: 'u2', username: 'vencedor', mano: ['DEFUSE'], vivo: true }
+                ],
+                mazo: ['BOMB'],
+                descartes: [],
+                turnoActualIndex: 0,
+                turnoActualUserId: 'u1',
+                turnosPendientes: 1
+            });
+
+            const res = await gameLogic.abandonarPartida({ codigoSala: 'ADV006', userId: 'u1' });
+            expect(res.evento).toBe('PARTIDA_FINALIZADA_POR_ABANDONO');
+            expect(res.ganadorId).toBe('u2');
+            expect(res.partida.estado).toBe('FINISHED');
+            expect(res.partida.ganadorId).toBe('u2');
+            expect(res.partida.mazo).toEqual([]);
+
+            const sala = await roomModel.buscarPorCodigo('ADV006');
+            expect(sala.estado).toBe('FINISHED');
+
+            const ranking = await userLogic.obtenerRanking();
+            expect(ranking.find(r => r.userId === 'u2')).toMatchObject({ partidasGanadas: 1, partidasJugadas: 1 });
+            expect(ranking.find(r => r.userId === 'u1')).toMatchObject({ partidasGanadas: 0, partidasJugadas: 1 });
+        });
+
+        test('Abandono limpio durante WAITING_DEFUSE_INSERT o WAITING_NOPE_WINDOW desbloquea la partida y avanza turno', async () => {
+            await gameModel.crearPartidaDatos({
+                codigoSala: 'ADV007',
+                estado: 'WAITING_DEFUSE_INSERT',
+                jugadorDesactivando: 'u1',
+                jugadores: [
+                    { userId: 'u1', username: 'p1', mano: ['CAT_1'], vivo: true },
+                    { userId: 'u2', username: 'p2', mano: ['DEFUSE'], vivo: true },
+                    { userId: 'u3', username: 'p3', mano: ['DEFUSE'], vivo: true }
+                ],
+                mazo: ['BOMB', 'SKIP'],
+                descartes: ['DEFUSE'],
+                turnoActualIndex: 0,
+                turnoActualUserId: 'u1',
+                turnosPendientes: 1
+            });
+
+            const resDefuse = await gameLogic.abandonarPartida({ codigoSala: 'ADV007', userId: 'u1' });
+            expect(resDefuse.partida.estado).toBe('PLAYING');
+            expect(resDefuse.partida.jugadorDesactivando).toBeNull();
+            expect(resDefuse.partida.turnoActualUserId).toBe('u2');
+            // Solo queda 1 BOMB en el mazo para los 2 jugadores restantes; la bomba extraida pasa a descartes
+            expect(resDefuse.partida.mazo).toEqual(['BOMB', 'SKIP']);
+            expect(resDefuse.partida.descartes).toEqual(['DEFUSE', 'CAT_1', 'BOMB']);
+
+            await gameModel.crearPartidaDatos({
+                codigoSala: 'ADV008',
+                estado: 'WAITING_NOPE_WINDOW',
+                jugadores: [
+                    { userId: 'u1', username: 'p1', mano: ['SKIP'], vivo: true },
+                    { userId: 'u2', username: 'p2', mano: ['NOPE'], vivo: true },
+                    { userId: 'u3', username: 'p3', mano: ['DEFUSE'], vivo: true }
+                ],
+                mazo: ['BOMB', 'BOMB'],
+                descartes: ['ATTACK'],
+                turnoActualIndex: 0,
+                turnoActualUserId: 'u1',
+                turnosPendientes: 1,
+                accionPendiente: {
+                    autorUserId: 'u1',
+                    autorUsername: 'p1',
+                    tipoCarta: 'ATTACK',
+                    nopes: [],
+                    expiraEn: new Date(Date.now() + 5000).toISOString()
+                }
+            });
+
+            const resNope = await gameLogic.abandonarPartida({ codigoSala: 'ADV008', userId: 'u1' });
+            expect(resNope.partida.estado).toBe('PLAYING');
+            expect(resNope.partida.accionPendiente).toBeNull();
+            expect(resNope.partida.turnoActualUserId).toBe('u2');
+            expect(resNope.partida.mazo).toEqual(['BOMB']);
         });
     });
 });

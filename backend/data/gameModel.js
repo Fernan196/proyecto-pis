@@ -55,6 +55,14 @@ const accionPendienteSchema = new mongoose.Schema({
         type: String,
         default: null
     },
+    cantidad: {
+        type: Number,
+        default: 1
+    },
+    cartaPedida: {
+        type: String,
+        default: null
+    },
     nopes: {
         type: [nopeEntradaSchema],
         default: []
@@ -102,6 +110,11 @@ const gameSchema = new mongoose.Schema({
         type: Number,
         default: 1,
         min: 1
+    },
+    direccionTurno: {
+        type: Number,
+        enum: [1, -1],
+        default: 1
     },
     jugadorDesactivando: {
         type: String,
@@ -151,6 +164,8 @@ function clonarAccionPendiente(accion) {
         tipoCarta: String(accion.tipoCarta),
         objetivoUserId: accion.objetivoUserId ? String(accion.objetivoUserId) : null,
         objetivoUsername: accion.objetivoUsername ? String(accion.objetivoUsername) : null,
+        cantidad: accion.cantidad ?? 1,
+        cartaPedida: accion.cartaPedida ? String(accion.cartaPedida) : null,
         nopes: Array.isArray(accion.nopes)
             ? accion.nopes.map(n => ({ userId: String(n.userId), username: String(n.username) }))
             : [],
@@ -161,6 +176,7 @@ function clonarAccionPendiente(accion) {
 function clonarPartida(partida) {
     return {
         ...partida,
+        direccionTurno: partida.direccionTurno === -1 ? -1 : 1,
         jugadores: Array.isArray(partida.jugadores)
             ? partida.jugadores.map(j => ({
                 userId: String(j.userId),
@@ -197,6 +213,7 @@ async function crearPartidaDatos(datos) {
         turnoActualIndex: datos.turnoActualIndex ?? 0,
         turnoActualUserId: String(datos.turnoActualUserId),
         turnosPendientes: datos.turnosPendientes ?? 1,
+        direccionTurno: datos.direccionTurno === -1 ? -1 : 1,
         jugadorDesactivando: datos.jugadorDesactivando ?? null,
         accionPendiente: clonarAccionPendiente(datos.accionPendiente),
         ganadorId: datos.ganadorId ?? null,
