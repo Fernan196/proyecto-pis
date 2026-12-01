@@ -318,7 +318,9 @@ app.post('/api/partidas/:codigo/jugar', authMiddleware, async (req, res) => {
             codigoSala: req.params.codigo,
             userId: req.user.id,
             tipoCarta: req.body?.tipoCarta,
-            objetivoUserId: req.body?.objetivoUserId
+            objetivoUserId: req.body?.objetivoUserId,
+            cantidad: req.body?.cantidad,
+            cartaPedida: req.body?.cartaPedida
         });
         if (resultado.evento === 'VENTANA_NOPE_ABIERTA') {
             socketManager.emitirVentanaNope(resultado.partida.codigoSala, resultado.accionPendiente);
@@ -393,6 +395,28 @@ app.post('/api/partidas/:codigo/reinsertar-bomba', authMiddleware, async (req, r
             userId: req.user.id,
             posicionBomba: req.body?.posicionBomba
         });
+        socketManager.emitirEstadoPartidaPorJugador(resultado.partida, {
+            evento: resultado.evento,
+            actorUserId: String(req.user.id)
+        });
+        res.json({
+            ...resultado,
+            vistaJugador: gameLogic.obtenerVistaJugador(resultado.partida, req.user.id)
+        });
+    } catch (error) {
+        res.status(error.statusCode || 400).json({ error: error.message });
+    }
+});
+
+app.post('/api/partidas/:codigo/abandonar', authMiddleware, async (req, res) => {
+    try {
+        const resultado = await gameLogic.abandonarPartida({
+            codigoSala: req.params.codigo,
+            userId: req.user.id
+        });
+        if (resultado.partida.estado !== 'WAITING_NOPE_WINDOW') {
+            socketManager.cancelarTemporizadorNope(resultado.partida.codigoSala);
+        }
         socketManager.emitirEstadoPartidaPorJugador(resultado.partida, {
             evento: resultado.evento,
             actorUserId: String(req.user.id)

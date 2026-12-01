@@ -116,11 +116,16 @@ export async function obtenerPartida(codigo, token) {
     }, 'Error al obtener la partida');
 }
 
-export async function jugarCarta(codigo, tipoCarta, objetivoUserId, token) {
+export async function jugarCarta(codigo, tipoCarta, objetivoUserId, token, opciones = {}) {
     return requestJson(`/partidas/${codigo}/jugar`, {
         method: 'POST',
         headers: authHeaders(token, true),
-        body: JSON.stringify({ tipoCarta, objetivoUserId })
+        body: JSON.stringify({
+            tipoCarta,
+            objetivoUserId,
+            ...(opciones?.cantidad !== undefined ? { cantidad: opciones.cantidad } : {}),
+            ...(opciones?.cartaPedida !== undefined ? { cartaPedida: opciones.cartaPedida } : {})
+        })
     }, 'Error al jugar la carta');
 }
 
@@ -145,6 +150,13 @@ export async function jugarNope(codigo, token) {
         method: 'POST',
         headers: authHeaders(token)
     }, 'Error al jugar ¡Alto ahí!');
+}
+
+export async function abandonarPartida(codigo, token) {
+    return requestJson(`/partidas/${codigo}/abandonar`, {
+        method: 'POST',
+        headers: authHeaders(token)
+    }, 'Error al abandonar la partida');
 }
 
 // Reconexión y Ranking

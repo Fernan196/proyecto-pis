@@ -9,6 +9,7 @@ const CATALOGO_CARTAS = {
     BOMB: { nombre: 'Michi Explosivo', copiasBase: 0 },
     DEFUSE: { nombre: 'Puntero Láser', copiasBase: 2 },
     SKIP: { nombre: 'Salto Gatuno', copiasBase: 4 },
+    REVERSE: { nombre: 'Giro Gatuno', copiasBase: 4 },
     ATTACK: { nombre: 'Emboscada Felina', copiasBase: 4 },
     SEE_FUTURE: { nombre: 'Visión Felina', copiasBase: 5 },
     SHUFFLE: { nombre: 'Terremoto en el Arenero', copiasBase: 4 },
@@ -20,7 +21,7 @@ const CATALOGO_CARTAS = {
     CAT_4: { nombre: 'Michi Zombie', copiasBase: 4 }
 };
 
-const CARTAS_BASE_REPARTO = ['SKIP', 'ATTACK', 'SEE_FUTURE', 'SHUFFLE', 'FAVOR', 'NOPE', 'CAT_1', 'CAT_2', 'CAT_3', 'CAT_4'];
+const CARTAS_BASE_REPARTO = ['SKIP', 'REVERSE', 'ATTACK', 'SEE_FUTURE', 'SHUFFLE', 'FAVOR', 'NOPE', 'CAT_1', 'CAT_2', 'CAT_3', 'CAT_4'];
 const TIPOS_GATO = ['CAT_1', 'CAT_2', 'CAT_3', 'CAT_4'];
 const CARTAS_INICIALES_POR_JUGADOR = 7;
 const DURACION_VENTANA_NOPE_MS = 5000;
@@ -142,6 +143,7 @@ async function iniciarPartidaDirecta({ codigoSala, jugadores, rng = Math.random 
         turnoActualIndex: 0,
         turnoActualUserId: jugadoresPartida[0].userId,
         turnosPendientes: 1,
+        direccionTurno: 1,
         jugadorDesactivando: null,
         accionPendiente: null,
         ganadorId: null,
@@ -203,7 +205,7 @@ async function obtenerPartida(codigoSala) {
  * Calcula el siguiente turno: descuenta turnos pendientes si el jugador actual sigue vivo
  * y tiene >1 turnos pendientes, o avanza circularmente al siguiente jugador vivo.
  */
-function avanzarTurno(jugadores, turnoActualIndex, turnosPendientes) {
+function avanzarTurno(jugadores, turnoActualIndex, turnosPendientes, direccionTurno = 1) {
     if (turnosPendientes > 1 && jugadores[turnoActualIndex]?.vivo) {
         return {
             turnoActualIndex,
@@ -213,8 +215,9 @@ function avanzarTurno(jugadores, turnoActualIndex, turnosPendientes) {
     }
 
     const total = jugadores.length;
+    const paso = direccionTurno === -1 ? -1 : 1;
     for (let offset = 1; offset <= total; offset += 1) {
-        const sigIndex = (turnoActualIndex + offset) % total;
+        const sigIndex = (((turnoActualIndex + (offset * paso)) % total) + total) % total;
         if (jugadores[sigIndex]?.vivo) {
             return {
                 turnoActualIndex: sigIndex,
@@ -245,7 +248,8 @@ async function finalizarReinsercionBomba(
     const siguienteTurno = avanzarTurno(
         jugadoresActualizados,
         partida.turnoActualIndex,
-        partida.turnosPendientes
+        partida.turnosPendientes,
+        partida.direccionTurno
     );
 
     const historialAcciones = [
@@ -293,7 +297,12 @@ async function robarCarta({ codigoSala, userId, posicionBomba }) {
 
     if (cartaRobada !== 'BOMB') {
         jugadorActual.mano.push(cartaRobada);
-        const siguienteTurno = avanzarTurno(jugadores, partida.turnoActualIndex, partida.turnosPendientes);
+        const siguienteTurno = avanzarTurno(
+            jugadores,
+            partida.turnoActualIndex,
+            partida.turnosPendientes,
+            partida.direccionTurno
+        );
         const historialAcciones = [
             ...partida.historialAcciones,
             `${jugadorActual.username} robó una carta del mazo.`
@@ -408,7 +417,7 @@ async function robarCarta({ codigoSala, userId, posicionBomba }) {
         };
     }
 
-    const siguienteTurno = avanzarTurno(jugadores, partida.turnoActualIndex, 1);
+    const siguienteTurno = avanzarTurno(jugadores, partida.turnoActualIndex, 1, partida.direccionTurno);
     const historialAcciones = [
         ...partida.historialAcciones,
         `${jugadorActual.username} explotó y quedó eliminado.`
@@ -488,6 +497,8 @@ function obtenerVistaJugador(partida, userId) {
             tipoCarta: accionRaw.tipoCarta,
             objetivoUserId: accionRaw.objetivoUserId || null,
             objetivoUsername: accionRaw.objetivoUsername || null,
+            cantidad: accionRaw.cantidad ?? 1,
+            cartaPedida: accionRaw.cartaPedida || null,
             nopes: nopes.map(n => ({ userId: n.userId, username: n.username })),
             totalNopes: nopes.length,
             canceladaActualmente: nopes.length % 2 === 1,
@@ -506,6 +517,7 @@ function obtenerVistaJugador(partida, userId) {
         turnoActualIndex: partida.turnoActualIndex,
         turnoActualUserId: partida.turnoActualUserId,
         turnosPendientes: partida.turnosPendientes,
+        direccionTurno: partida.direccionTurno === -1 ? -1 : 1,
         jugadorDesactivando: partida.jugadorDesactivando,
         accionPendiente,
         ganadorId: partida.ganadorId,
@@ -544,7 +556,12 @@ async function aplicarEfectoAccion(partida, accion, rng = Math.random) {
     const tipo = accion.tipoCarta;
 
     if (tipo === 'SKIP') {
-        const siguienteTurno = avanzarTurno(jugadores, partida.turnoActualIndex, partida.turnosPendientes);
+        const siguienteTurno = avanzarTurno(
+            jugadores,
+            partida.turnoActualIndex,
+            partida.turnosPendientes,
+            partida.direccionTurno
+        );
         historialAcciones.push(`${jugadorActual.username} completó Salto Gatuno y terminó su turno sin robar.`);
 
         const actualizada = await gameModel.actualizarPartidaDatos(partida.codigoSala, {
@@ -558,11 +575,43 @@ async function aplicarEfectoAccion(partida, accion, rng = Math.random) {
         return { evento: 'CARTA_JUGADA', tipoCarta: 'SKIP', autorUserId: String(accion.autorUserId), partida: actualizada };
     }
 
-    if (tipo === 'ATTACK') {
-        const sig = avanzarTurno(jugadores, partida.turnoActualIndex, 1);
-        const siguienteTurno = { ...sig, turnosPendientes: 2 };
+    if (tipo === 'REVERSE') {
+        const nuevaDireccion = partida.direccionTurno === -1 ? 1 : -1;
+        const siguienteTurno = avanzarTurno(
+            jugadores,
+            partida.turnoActualIndex,
+            partida.turnosPendientes,
+            nuevaDireccion
+        );
         historialAcciones.push(
-            `${jugadorActual.username} aplicó Emboscada Felina contra ${jugadores[sig.turnoActualIndex].username} (2 turnos).`
+            `${jugadorActual.username} completó Giro Gatuno e invirtió el sentido de los turnos.`
+        );
+
+        const actualizada = await gameModel.actualizarPartidaDatos(partida.codigoSala, {
+            estado: 'PLAYING',
+            accionPendiente: null,
+            direccionTurno: nuevaDireccion,
+            jugadores,
+            ...siguienteTurno,
+            historialAcciones
+        });
+        logger.registrarEvento('CARTA_JUGADA', { codigoSala: partida.codigoSala, userId: String(accion.autorUserId), tipoCarta: tipo });
+        return {
+            evento: 'CARTA_JUGADA',
+            tipoCarta: 'REVERSE',
+            autorUserId: String(accion.autorUserId),
+            direccionTurno: nuevaDireccion,
+            partida: actualizada
+        };
+    }
+
+    if (tipo === 'ATTACK') {
+        const sig = avanzarTurno(jugadores, partida.turnoActualIndex, 1, partida.direccionTurno);
+        const turnosActuales = Number(partida.turnosPendientes) || 1;
+        const nuevosTurnosPendientes = turnosActuales > 1 ? turnosActuales + 2 : 2;
+        const siguienteTurno = { ...sig, turnosPendientes: nuevosTurnosPendientes };
+        historialAcciones.push(
+            `${jugadorActual.username} aplicó Emboscada Felina contra ${jugadores[sig.turnoActualIndex].username} (${nuevosTurnosPendientes} turnos).`
         );
 
         const actualizada = await gameModel.actualizarPartidaDatos(partida.codigoSala, {
@@ -611,11 +660,32 @@ async function aplicarEfectoAccion(partida, accion, rng = Math.random) {
         return { evento: 'MAZO_BARAJADO', tipoCarta: 'SHUFFLE', autorUserId: String(accion.autorUserId), partida: actualizada };
     }
 
-    // FAVOR o pareja de Michis (CAT_1..4)
+    // FAVOR, pareja 2x de Michis o trío 3x de Michis (CAT_1..4)
     const objetivo = jugadores.find(j => String(j.userId) === String(accion.objetivoUserId));
     let cartaRobadaRival = null;
+    const esComboTriple = TIPOS_GATO.includes(tipo) && accion.cantidad === 3 && Boolean(accion.cartaPedida);
 
-    if (objetivo && objetivo.vivo && objetivo.mano.length > 0) {
+    if (esComboTriple) {
+        const nombrePedida = CATALOGO_CARTAS[accion.cartaPedida]?.nombre || accion.cartaPedida;
+        if (objetivo && objetivo.vivo) {
+            const idxCarta = objetivo.mano.indexOf(accion.cartaPedida);
+            if (idxCarta !== -1) {
+                [cartaRobadaRival] = objetivo.mano.splice(idxCarta, 1);
+                jugadorActual.mano.push(cartaRobadaRival);
+                historialAcciones.push(
+                    `${jugadorActual.username} usó trío de ${CATALOGO_CARTAS[tipo].nombre} y obtuvo ${nombrePedida} de ${objetivo.username}.`
+                );
+            } else {
+                historialAcciones.push(
+                    `${jugadorActual.username} usó trío de ${CATALOGO_CARTAS[tipo].nombre} pidiendo ${nombrePedida}, pero ${objetivo.username} no la tenía.`
+                );
+            }
+        } else {
+            historialAcciones.push(
+                `${jugadorActual.username} intentó usar trío de ${CATALOGO_CARTAS[tipo].nombre}, pero el objetivo ya no está activo.`
+            );
+        }
+    } else if (objetivo && objetivo.vivo && objetivo.mano.length > 0) {
         const idxRobado = Math.floor(rng() * objetivo.mano.length);
         [cartaRobadaRival] = objetivo.mano.splice(idxRobado, 1);
         jugadorActual.mano.push(cartaRobadaRival);
@@ -638,12 +708,15 @@ async function aplicarEfectoAccion(partida, accion, rng = Math.random) {
         codigoSala: partida.codigoSala,
         userId: String(accion.autorUserId),
         tipoCarta: tipo,
-        objetivoUserId: String(accion.objetivoUserId)
+        objetivoUserId: String(accion.objetivoUserId),
+        cantidad: accion.cantidad ?? 1
     });
 
     return {
         evento: 'CARTA_ROBADA_RIVAL',
         tipoCarta: tipo,
+        cantidad: accion.cantidad ?? 1,
+        cartaPedida: esComboTriple ? accion.cartaPedida : null,
         autorUserId: String(accion.autorUserId),
         objetivoUserId: String(accion.objetivoUserId),
         cartaRobadaRival,
@@ -652,13 +725,16 @@ async function aplicarEfectoAccion(partida, accion, rng = Math.random) {
 }
 
 /**
- * Inicia una carta de acción o pareja de Michis abriendo siempre una ventana de ¡Alto ahí! (5 s).
+ * Inicia una carta de acción o combo de Michis (2x aleatorio o 3x carta concreta)
+ * abriendo siempre una ventana de ¡Alto ahí! (5 s).
  */
 async function jugarCarta({
     codigoSala,
     userId,
     tipoCarta,
     objetivoUserId = null,
+    cantidad = null,
+    cartaPedida = null,
     duracionVentanaMs = DURACION_VENTANA_NOPE_MS
 }) {
     if (!userId) {
@@ -685,11 +761,35 @@ async function jugarCarta({
     const historialAcciones = [...(partida.historialAcciones || [])];
 
     const esParejaGato = TIPOS_GATO.includes(tipo);
+    let cantidadConsumo = 1;
+    let cartaPedidaNorm = null;
+
     if (esParejaGato) {
-        const copias = jugadorActual.mano.filter(c => c === tipo).length;
-        if (copias < 2) {
-            throw crearErrorHttp('Necesitas una pareja de cartas iguales de Michi para jugarlas', 400);
+        const cantidadSolicitada = cantidad === 3 || (cantidad === null && Boolean(cartaPedida))
+            ? 3
+            : (cantidad === null ? 2 : Number(cantidad));
+
+        if (cantidadSolicitada !== 2 && cantidadSolicitada !== 3) {
+            throw crearErrorHttp('Los Michis solo pueden jugarse en pareja (2) o trío (3)', 400);
         }
+
+        const copias = jugadorActual.mano.filter(c => c === tipo).length;
+        if (copias < cantidadSolicitada) {
+            throw crearErrorHttp(
+                cantidadSolicitada === 3
+                    ? 'Necesitas 3 cartas iguales de Michi para jugar el combo triple'
+                    : 'Necesitas una pareja de cartas iguales de Michi para jugarlas',
+                400
+            );
+        }
+
+        if (cantidadSolicitada === 3) {
+            cartaPedidaNorm = typeof cartaPedida === 'string' ? cartaPedida.trim().toUpperCase() : '';
+            if (!cartaPedidaNorm || !CATALOGO_CARTAS[cartaPedidaNorm] || cartaPedidaNorm === 'BOMB') {
+                throw crearErrorHttp('Debes indicar una carta válida distinta de Michi Explosivo para pedir', 400);
+            }
+        }
+        cantidadConsumo = cantidadSolicitada;
     } else if (!jugadorActual.mano.includes(tipo)) {
         throw crearErrorHttp('No tienes esa carta en tu mano', 400);
     }
@@ -709,7 +809,6 @@ async function jugarCarta({
         }
     }
 
-    const cantidadConsumo = esParejaGato ? 2 : 1;
     consumirCartasMano(jugadorActual.mano, descartes, tipo, cantidadConsumo);
 
     const accionPendiente = {
@@ -718,13 +817,18 @@ async function jugarCarta({
         tipoCarta: tipo,
         objetivoUserId: objetivo ? String(objetivo.userId) : null,
         objetivoUsername: objetivo ? objetivo.username : null,
+        cantidad: cantidadConsumo,
+        cartaPedida: cartaPedidaNorm,
         nopes: [],
         expiraEn: new Date(Date.now() + duracionVentanaMs).toISOString()
     };
 
+    const sufijoCombo = cantidadConsumo === 3 && cartaPedidaNorm
+        ? ` (x3 pidiendo ${CATALOGO_CARTAS[cartaPedidaNorm].nombre})`
+        : '';
     const sufijoObjetivo = objetivo ? ` sobre ${objetivo.username}` : '';
     historialAcciones.push(
-        `${jugadorActual.username} jugó ${CATALOGO_CARTAS[tipo].nombre}${sufijoObjetivo} (ventana de ¡Alto ahí! abierta).`
+        `${jugadorActual.username} jugó ${CATALOGO_CARTAS[tipo].nombre}${sufijoCombo}${sufijoObjetivo} (ventana de ¡Alto ahí! abierta).`
     );
 
     const actualizada = await gameModel.actualizarPartidaDatos(partida.codigoSala, {
@@ -892,6 +996,147 @@ async function resolverVentanaNopeSiExpirada(partida) {
 }
 
 /**
+ * Permite a un jugador vivo abandonar limpiamente una partida en curso,
+ * retirando la última BOMB sobrante del mazo para no alterar Visión Felina.
+ */
+async function abandonarPartida({ codigoSala, userId }) {
+    if (!userId) {
+        throw crearErrorHttp('El identificador del usuario es obligatorio', 400);
+    }
+
+    const partida = await obtenerPartida(codigoSala);
+    if (partida.estado === 'FINISHED') {
+        throw crearErrorHttp('La partida ya ha finalizado', 400);
+    }
+
+    const jugadores = partida.jugadores.map(j => ({ ...j, mano: [...j.mano] }));
+    const idxJugador = jugadores.findIndex(j => String(j.userId) === String(userId));
+    if (idxJugador === -1) {
+        throw crearErrorHttp('No perteneces a esta partida', 403);
+    }
+
+    const jugador = jugadores[idxJugador];
+    if (!jugador.vivo) {
+        throw crearErrorHttp('Ya habías sido eliminado de la partida', 400);
+    }
+
+    const eraDesactivando = partida.estado === 'WAITING_DEFUSE_INSERT'
+        && String(partida.jugadorDesactivando) === String(userId);
+    const eraAutorVentanaNope = partida.estado === 'WAITING_NOPE_WINDOW'
+        && Boolean(partida.accionPendiente)
+        && String(partida.accionPendiente.autorUserId) === String(userId);
+    const eraSuTurno = String(partida.turnoActualUserId) === String(userId);
+
+    jugador.vivo = false;
+    const nuevosDescartes = [...(partida.descartes || []), ...jugador.mano];
+    jugador.mano = [];
+    if (eraDesactivando) {
+        nuevosDescartes.push('BOMB');
+    }
+
+    const nuevoMazo = [...(partida.mazo || [])];
+    const vivos = jugadores.filter(j => j.vivo);
+
+    while (vivos.length > 0 && nuevoMazo.filter(c => c === 'BOMB').length > vivos.length - 1) {
+        const idxUltimaBomba = nuevoMazo.lastIndexOf('BOMB');
+        if (idxUltimaBomba === -1) break;
+        nuevoMazo.splice(idxUltimaBomba, 1);
+        nuevosDescartes.push('BOMB');
+    }
+
+    const historialAcciones = [...(partida.historialAcciones || [])];
+
+    if (vivos.length === 1) {
+        const ganador = vivos[0];
+        historialAcciones.push(
+            `${jugador.username} abandonó la partida. ¡${ganador.username} gana la partida!`
+        );
+
+        const actualizada = await gameModel.actualizarPartidaDatos(partida.codigoSala, {
+            estado: 'FINISHED',
+            jugadorDesactivando: null,
+            accionPendiente: null,
+            jugadores,
+            mazo: nuevoMazo,
+            descartes: nuevosDescartes,
+            ganadorId: ganador.userId,
+            ganadorUsername: ganador.username,
+            historialAcciones
+        });
+
+        const sala = await roomModel.buscarPorCodigo(partida.codigoSala);
+        if (sala) {
+            await roomModel.actualizarSalaDatos(partida.codigoSala, { estado: 'FINISHED' });
+        }
+
+        await User.registrarResultadoPartidaUsuarios({
+            jugadores,
+            ganadorId: ganador.userId
+        });
+
+        logger.registrarEvento('JUGADOR_ABANDONO_PARTIDA', {
+            codigoSala: partida.codigoSala,
+            userId: String(userId),
+            ganadorId: ganador.userId,
+            jugadoresVivos: 1
+        });
+
+        return {
+            evento: 'PARTIDA_FINALIZADA_POR_ABANDONO',
+            abandonoUserId: String(userId),
+            ganadorId: ganador.userId,
+            partida: actualizada
+        };
+    }
+
+    let nuevoEstado = partida.estado;
+    let jugadorDesactivando = partida.jugadorDesactivando;
+    let accionPendiente = partida.accionPendiente;
+    let turnoActual = {
+        turnoActualIndex: partida.turnoActualIndex,
+        turnoActualUserId: partida.turnoActualUserId,
+        turnosPendientes: partida.turnosPendientes
+    };
+
+    if (eraDesactivando) {
+        nuevoEstado = 'PLAYING';
+        jugadorDesactivando = null;
+        turnoActual = avanzarTurno(jugadores, partida.turnoActualIndex, 1, partida.direccionTurno);
+    } else if (eraAutorVentanaNope) {
+        nuevoEstado = 'PLAYING';
+        accionPendiente = null;
+        turnoActual = avanzarTurno(jugadores, partida.turnoActualIndex, 1, partida.direccionTurno);
+    } else if (eraSuTurno) {
+        turnoActual = avanzarTurno(jugadores, partida.turnoActualIndex, 1, partida.direccionTurno);
+    }
+
+    historialAcciones.push(`${jugador.username} abandonó la partida limpiamente.`);
+
+    const actualizada = await gameModel.actualizarPartidaDatos(partida.codigoSala, {
+        estado: nuevoEstado,
+        jugadorDesactivando,
+        accionPendiente,
+        jugadores,
+        mazo: nuevoMazo,
+        descartes: nuevosDescartes,
+        ...turnoActual,
+        historialAcciones
+    });
+
+    logger.registrarEvento('JUGADOR_ABANDONO_PARTIDA', {
+        codigoSala: partida.codigoSala,
+        userId: String(userId),
+        jugadoresVivos: vivos.length
+    });
+
+    return {
+        evento: 'JUGADOR_ABANDONO',
+        abandonoUserId: String(userId),
+        partida: actualizada
+    };
+}
+
+/**
  * Recupera la sesión de juego activa de un usuario (partida en curso o sala en espera)
  * para restaurar su estado tras recargar el navegador.
  */
@@ -954,5 +1199,6 @@ module.exports = {
     jugarCarta,
     jugarNope,
     resolverAccionPendiente,
-    resolverVentanaNopeSiExpirada
+    resolverVentanaNopeSiExpirada,
+    abandonarPartida
 };

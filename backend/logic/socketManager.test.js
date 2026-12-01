@@ -401,4 +401,47 @@ describe('Pruebas Unitarias de Tiempo Real (socketManager)', () => {
         expect(partidaResuelta.accionPendiente).toBeNull();
         expect(partidaResuelta.turnoActualUserId).toBe('u2');
     });
+
+    test('Evento game:leave abandona limpiamente, cancela temporizadores NOPE pendientes y difunde game:state', async () => {
+        jest.useFakeTimers();
+        const io = crearMockIO();
+        socketManager.configurarSocketIO(io);
+
+        await gameModel.crearPartidaDatos({
+            codigoSala: 'SOCK07',
+            estado: 'PLAYING',
+            jugadores: [
+                { userId: 'u1', username: 'p1', mano: ['SKIP'], vivo: true },
+                { userId: 'u2', username: 'p2', mano: ['DEFUSE'], vivo: true },
+                { userId: 'u3', username: 'p3', mano: ['DEFUSE'], vivo: true }
+            ],
+            mazo: ['BOMB', 'BOMB', 'CAT_1'],
+            descartes: [],
+            turnoActualIndex: 0,
+            turnoActualUserId: 'u1',
+            turnosPendientes: 1
+        });
+
+        const socketU1 = crearMockSocket({ id: 'u1', username: 'p1' });
+        const socketU2 = crearMockSocket({ id: 'u2', username: 'p2' });
+        io._handlers.connection(socketU1);
+        io._handlers.connection(socketU2);
+
+        await socketU1._events['game:play_card']({ codigoSala: 'SOCK07', tipoCarta: 'SKIP' }, jest.fn());
+
+        const ackLeave = jest.fn();
+        await socketU1._events['game:leave']({ codigoSala: 'SOCK07' }, ackLeave);
+
+        expect(ackLeave).toHaveBeenCalledWith(expect.objectContaining({ ok: true, evento: 'JUGADOR_ABANDONO' }));
+
+        const ultimoEstadoU2 = io._emittedRooms['user:u2'].filter(m => m.event === 'game:state').pop();
+        expect(ultimoEstadoU2.data.evento).toBe('JUGADOR_ABANDONO');
+        expect(ultimoEstadoU2.data.vistaJugador.estado).toBe('PLAYING');
+        expect(ultimoEstadoU2.data.vistaJugador.turnoActualUserId).toBe('u2');
+
+        await jest.advanceTimersByTimeAsync(5000);
+        const partidaFinal = await gameModel.buscarPorCodigoSala('SOCK07');
+        expect(partidaFinal.estado).toBe('PLAYING');
+        expect(partidaFinal.turnoActualUserId).toBe('u2');
+    });
 });
