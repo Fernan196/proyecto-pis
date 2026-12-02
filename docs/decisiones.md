@@ -142,3 +142,12 @@ timestamp: 2026-11-25
   - Añadir el abandono limpio mediante `abandonarPartida` (`POST /api/partidas/:codigo/abandonar` y evento Socket.IO `game:leave`): marca al jugador con `vivo: false`, descarta su mano, retira del mazo la **última** carta `BOMB` (`lastIndexOf('BOMB')`) cuando queden más bombas que `vivos - 1` (preservando el orden superior visto con `SEE_FUTURE`), limpia o resuelve estados pendientes (`WAITING_DEFUSE_INSERT` / `WAITING_NOPE_WINDOW`), avanza el turno si correspondía y finaliza la partida con ganador y actualización de ranking si solo queda `1` jugador vivo.
 - **Por qué**: Completar todas las mecánicas tácticas clásicas del juego en 2–4 jugadores sin interferir con el orden del mazo ya consultado mediante *Visión Felina* y garantizando que una desconexión o abandono voluntario nunca deje bloqueada una sala en curso.
 - **Estado**: Vigente.
+
+## D-23: Tablero 3D, cartas volteables con diagrama de efecto, abanico interactivo y audio sintetizado
+
+- **Qué se decidió**:
+  - Diseñar [`frontend/src/michiCard.jsx`](../frontend/src/michiCard.jsx) con giro 3D (`rotateY(180deg)`): la cara frontal muestra únicamente la ilustración SVG animada de cada carta junto a un pictograma simplificado de su efecto y etiqueta breve (`efectoCorto`), mientras que el reverso contiene la descripción completa, táctica recomendada e indicación de cancelabilidad. El botón discreto `↻` de la esquina (o clic derecho) voltea la carta sin lanzarla accidentalmente; el clic normal juega la carta si está habilitada (o la gira si está en galería/solo lectura).
+  - Organizar la mano del jugador en [`frontend/src/gameBoard.jsx`](../frontend/src/gameBoard.jsx) como un abanico 3D interactivo en escritorio con elevación y enderezado al frente al pasar o enfocar (`linear()` con respaldo `cubic-bezier`), adaptándose en móvil a una fila horizontal deslizable cómoda sin solapamientos y respetando `@media (prefers-reduced-motion: no-preference)`.
+  - Incorporar [`frontend/src/services/soundEffects.js`](../frontend/src/services/soundEffects.js) con efectos sintetizados vía Web Audio API sin archivos externos, activados por defecto tras interacción y con interruptor de silencio en la barra superior persistido en `localStorage`.
+- **Por qué**: Mantener limpia la cara frontal de las cartas durante la partida y permitir inspeccionar reglas al instante girándolas en 3D sin ocupar el tablero con texto ni provocar jugadas accidentales.
+- **Estado**: Vigente.
