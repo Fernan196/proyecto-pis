@@ -392,6 +392,12 @@ export default function MichiCard({
         if (e) {
             e.preventDefault();
             e.stopPropagation();
+            if (typeof e.currentTarget?.blur === 'function') {
+                e.currentTarget.blur();
+            }
+        }
+        if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
         }
         if (!volteable) return;
         playSoundEffect('flip');
@@ -480,6 +486,7 @@ export default function MichiCard({
                         tabIndex={volteada ? 0 : -1}
                         aria-label={`Volver a la cara delantera de ${info.nombre}`}
                         onClick={alternarVolteo}
+                        onContextMenu={alternarVolteo}
                         onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
                                 alternarVolteo(e);
@@ -502,9 +509,9 @@ export default function MichiCard({
 
                         <div className="michi-card-back-foot">
                             <span style={{ color: info.cancelable ? '#fda4af' : '#6ee7b7' }}>
-                                {info.cancelable ? 'Stop: cancelable (5 s)' : 'Escudo: no cancelable'}
+                                {info.cancelable ? '✋ Cancelable (5 s)' : '🛡 No cancelable'}
                             </span>
-                            <span style={{ color: '#94a3b8' }}>Pulsa para girar</span>
+                            <span style={{ color: '#94a3b8' }}>↩ Girar</span>
                         </div>
                     </div>
                 )}

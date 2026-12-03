@@ -47,9 +47,42 @@ export default function GameBoard() {
     const [sonidoActivo, setSonidoActivo] = useState(() => isSoundEnabled());
     const [impacto, setImpacto] = useState(null);
     const [animMesa, setAnimMesa] = useState('');
+    const [cartaRevelada, setCartaRevelada] = useState(null);
+    const [indiceNuevaCarta, setIndiceNuevaCarta] = useState(null);
+    const [escenaFx, setEscenaFx] = useState(null);
 
     const timerImpactoRef = useRef(null);
     const timerAnimMesaRef = useRef(null);
+    const timerReveladaRef = useRef(null);
+    const timerNuevaCartaRef = useRef(null);
+    const timerFxRef = useRef(null);
+    const prevManoLenRef = useRef(0);
+    const ultimoEventoRef = useRef(null);
+
+    const lanzarEscenaFx = useCallback((tipo, titulo, subtitulo = '', duracionMs = 2300) => {
+        clearTimeout(timerFxRef.current);
+        setEscenaFx({ id: Date.now(), tipo, titulo, subtitulo });
+        timerFxRef.current = setTimeout(() => {
+            setEscenaFx(null);
+        }, duracionMs);
+    }, []);
+
+    const mostrarCartaRevelada = useCallback((tipo, etiqueta = '¡Has robado del mazo!', indiceDestacado = null) => {
+        if (!tipo) return;
+        clearTimeout(timerReveladaRef.current);
+        setCartaRevelada({ id: Date.now(), tipo, etiqueta });
+        timerReveladaRef.current = setTimeout(() => {
+            setCartaRevelada(null);
+        }, 2300);
+
+        if (indiceDestacado !== null && indiceDestacado >= 0) {
+            clearTimeout(timerNuevaCartaRef.current);
+            setIndiceNuevaCarta(indiceDestacado);
+            timerNuevaCartaRef.current = setTimeout(() => {
+                setIndiceNuevaCarta(null);
+            }, 2800);
+        }
+    }, []);
 
     const lanzarImpacto = useCallback((titulo, detalle = '', tono = 'info', claseMesa = '') => {
         clearTimeout(timerImpactoRef.current);
@@ -69,6 +102,9 @@ export default function GameBoard() {
     useEffect(() => () => {
         clearTimeout(timerImpactoRef.current);
         clearTimeout(timerAnimMesaRef.current);
+        clearTimeout(timerReveladaRef.current);
+        clearTimeout(timerNuevaCartaRef.current);
+        clearTimeout(timerFxRef.current);
     }, []);
 
     const procesarEfectoEvento = useCallback((evento, tipoCarta, payload = {}) => {
@@ -145,6 +181,7 @@ export default function GameBoard() {
     const cargarPartida = useCallback(async (token) => {
         try {
             const data = await obtenerPartida(codigoNorm, token);
+            prevManoLenRef.current = Array.isArray(data?.miMano) ? data.miMano.length : 0;
             setVista(data);
             setError('');
         } catch (err) {
@@ -163,7 +200,9 @@ export default function GameBoard() {
             return;
         }
 
-        setUser(JSON.parse(storedUser));
+        const parsedUser = JSON.parse(storedUser);
+        const myId = String(parsedUser?.id || parsedUser?._id || '');
+        setUser(parsedUser);
         cargarPartida(token);
 
         const socket = conectarSocket(token);
@@ -173,6 +212,52 @@ export default function GameBoard() {
 
         const onGameState = (payload) => {
             if (payload?.vistaJugador?.codigoSala === codigoNorm) {
+                const manoNueva = Array.isArray(payload.vistaJugador.miMano)
+                    ? payload.vistaJugador.miMano
+                    : [];
+                const prevLen = prevManoLenRef.current;
+
+                if (
+                    payload.evento === 'CARTA_ROBADA_RIVAL' &&
+                    String(payload.actorUserId) === myId &&
+                    manoNueva.length > prevLen
+                ) {
+                    const nuevaCarta = manoNueva[manoNueva.length - 1];
+                    playSoundEffect('draw');
+                    mostrarCartaRevelada(nuevaCarta, '¡Carta robada al rival!', manoNueva.length - 1);
+                }
+
+                prevManoLenRef.current = manoNueva.length;
+                ultimoEventoRef.current = payload.evento || null;
+
+                const actorJugador = payload.vistaJugador.jugadores?.find(
+                    j => String(j.userId) === String(payload.actorUserId)
+                );
+                const esActorYo = String(payload.actorUserId) === myId;
+
+                if (payload.evento === 'JUGADOR_ELIMINADO') {
+                    lanzarEscenaFx(
+                        'explosion',
+                        '💥 ¡BOOM! ¡MICHI EXPLOSIVO!',
+                        esActorYo
+                            ? 'Has detonado un Michi Explosivo y quedas eliminado.'
+                            : `${actorJugador?.username || 'Un jugador'} explotó y quedó eliminado.`,
+                        2400
+                    );
+                } else if (
+                    payload.evento === 'BOMBA_DESACTIVADA' ||
+                    (payload.evento === 'BOMBA_DESACTIVADA_PENDIENTE_POSICION' && !esActorYo)
+                ) {
+                    lanzarEscenaFx(
+                        'defuse',
+                        '🔫 ¡BOMBA DESARMADA!',
+                        esActorYo
+                            ? 'Desactivaste el Michi Explosivo con tu Puntero Láser.'
+                            : `${actorJugador?.username || 'Un jugador'} desarmó un Michi Explosivo y se salvó.`,
+                        2100
+                    );
+                }
+
                 setVista(payload.vistaJugador);
                 setError('');
                 if (payload.vistaJugador.estado !== 'WAITING_DEFUSE_INSERT') {
@@ -211,15 +296,21 @@ export default function GameBoard() {
             socket?.off('game:future_cards', onFutureCards);
             desuscribirSalaSocket(codigoNorm);
         };
-    }, [codigoNorm, navigate, cargarPartida, procesarEfectoEvento]);
+    }, [codigoNorm, navigate, cargarPartida, procesarEfectoEvento, mostrarCartaRevelada, lanzarEscenaFx]);
 
     useEffect(() => {
-        if (vista?.estado === 'FINISHED') {
-            setMostrarModalFinal(true);
-            setMostrarModalAbandonar(false);
-        } else {
+        if (vista?.estado !== 'FINISHED') {
             setMostrarModalFinal(false);
+            return undefined;
         }
+
+        const retrasoMs = ultimoEventoRef.current === 'JUGADOR_ELIMINADO' ? 1900 : 0;
+        if (retrasoMs === 0) {
+            setMostrarModalFinal(true);
+            return undefined;
+        }
+        const tId = setTimeout(() => setMostrarModalFinal(true), retrasoMs);
+        return () => clearTimeout(tId);
     }, [vista?.estado]);
 
     useEffect(() => {
@@ -363,7 +454,14 @@ export default function GameBoard() {
         try {
             const res = await robarCarta(codigoNorm, undefined, token);
             if (res?.vistaJugador) {
+                prevManoLenRef.current = Array.isArray(res.vistaJugador.miMano)
+                    ? res.vistaJugador.miMano.length
+                    : 0;
                 setVista(res.vistaJugador);
+            }
+            if (res?.evento === 'CARTA_ROBADA' && res?.cartaRobada) {
+                const idxNueva = Math.max(0, (res.vistaJugador?.miMano?.length || 1) - 1);
+                mostrarCartaRevelada(res.cartaRobada, '¡Carta robada del mazo!', idxNueva);
             }
         } catch (err) {
             setError(err.message);
@@ -428,7 +526,7 @@ export default function GameBoard() {
 
     return (
         <div>
-            <nav className="dashboard-nav">
+            <nav className="dashboard-nav game-nav">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                     <div className="brand-badge">ME</div>
                     <div>
@@ -759,28 +857,32 @@ export default function GameBoard() {
                                                             ? 'Pareja 2x'
                                                             : null;
 
-                                            const maxSpan = Math.min(34, totalMano * 4.8);
+                                            const maxSpan = Math.min(18, totalMano * 2.6);
                                             const step = totalMano > 1 ? maxSpan / (totalMano - 1) : 0;
                                             const angle = totalMano > 1 ? -maxSpan / 2 + idx * step : 0;
                                             const medio = (totalMano - 1) / 2;
-                                            const offsetY = Math.round(Math.pow(Math.abs(idx - medio), 1.65) * 4.2);
+                                            const offsetY = Math.round(Math.pow(Math.abs(idx - medio), 1.4) * 2.2);
 
                                             return (
                                                 <div
                                                     key={`${tipo}-${idx}`}
-                                                    className="hand-fan-slot"
-                                                    style={{
-                                                        '--fan-angle': `${angle.toFixed(2)}deg`,
-                                                        '--fan-y': `${offsetY}px`,
-                                                        '--fan-index': idx
-                                                    }}
+                                                    className={`hand-fan-slot ${indiceNuevaCarta === idx ? 'is-newly-drawn' : ''}`}
+                                                    style={{ '--fan-index': idx }}
                                                 >
-                                                    <MichiCard
-                                                        tipo={tipo}
-                                                        disabled={!esJugable}
-                                                        badge={badge}
-                                                        onClick={esJugable ? () => handlePulsarCarta(tipo) : undefined}
-                                                    />
+                                                    <div
+                                                        className="hand-fan-card-mover"
+                                                        style={{
+                                                            '--fan-angle': `${angle.toFixed(2)}deg`,
+                                                            '--fan-y': `${offsetY}px`
+                                                        }}
+                                                    >
+                                                        <MichiCard
+                                                            tipo={tipo}
+                                                            disabled={!esJugable}
+                                                            badge={badge}
+                                                            onClick={esJugable ? () => handlePulsarCarta(tipo) : undefined}
+                                                        />
+                                                    </div>
                                                 </div>
                                             );
                                         })}
@@ -801,6 +903,72 @@ export default function GameBoard() {
                     </div>
                 )}
             </main>
+
+            {/* Animación de carta recién robada */}
+            {cartaRevelada && (
+                <div className="drawn-card-reveal" role="status" aria-live="polite">
+                    <button
+                        type="button"
+                        key={cartaRevelada.id}
+                        className="drawn-card-reveal-box"
+                        onClick={() => setCartaRevelada(null)}
+                        title="Pulsa para ocultar"
+                    >
+                        <span className="drawn-card-reveal-label">{cartaRevelada.etiqueta}</span>
+                        <MichiCard tipo={cartaRevelada.tipo} disabled volteable={false} />
+                    </button>
+                </div>
+            )}
+
+            {/* Escena cinematográfica de Explosión o Desactivación */}
+            {escenaFx && (
+                <div className="fx-stage-overlay" role="status" aria-live="assertive">
+                    <button
+                        type="button"
+                        key={escenaFx.id}
+                        onClick={() => setEscenaFx(null)}
+                        className={`fx-card-box ${escenaFx.tipo === 'explosion' ? 'fx-explosion' : 'fx-defuse'}`}
+                        title="Pulsa para continuar"
+                    >
+                        <div className="fx-visual-stage" aria-hidden="true">
+                            <span className="fx-ring fx-ring-1" />
+                            <span className="fx-ring fx-ring-2" />
+                            {escenaFx.tipo === 'explosion' ? (
+                                <svg className="fx-hero-svg fx-svg-boom" viewBox="0 0 120 120" fill="none">
+                                    <polygon
+                                        points="60,6 73,32 102,20 88,48 114,62 86,74 98,102 68,88 54,114 44,86 14,96 28,68 4,54 32,44 22,16 50,30"
+                                        fill="rgba(239, 68, 68, 0.28)"
+                                        stroke="#f97316"
+                                        strokeWidth="3.5"
+                                        strokeLinejoin="round"
+                                    />
+                                    <polygon
+                                        points="60,24 70,44 92,38 80,56 96,70 74,76 78,96 60,84 42,96 46,76 24,70 40,56 28,38 50,44"
+                                        fill="rgba(250, 204, 21, 0.45)"
+                                        stroke="#fde047"
+                                        strokeWidth="2.5"
+                                        strokeLinejoin="round"
+                                    />
+                                    <circle cx="60" cy="62" r="16" fill="#0f172a" stroke="#ef4444" strokeWidth="3" />
+                                    <path d="M51 50 L48 41 L56 46 M69 50 L72 41 L64 46" stroke="#f87171" strokeWidth="3" strokeLinecap="round" />
+                                    <path d="M53 59 L58 64 M58 59 L53 64 M62 59 L67 64 M67 59 L62 64" stroke="#fde047" strokeWidth="2.5" strokeLinecap="round" />
+                                </svg>
+                            ) : (
+                                <svg className="fx-hero-svg fx-svg-defuse" viewBox="0 0 120 120" fill="none">
+                                    <circle cx="60" cy="60" r="44" fill="rgba(16, 185, 129, 0.16)" stroke="#34d399" strokeWidth="3" strokeDasharray="8 6" />
+                                    <circle cx="60" cy="60" r="30" fill="rgba(16, 185, 129, 0.24)" stroke="#6ee7b7" strokeWidth="2.5" />
+                                    <path d="M14 90 L52 62" stroke="#10b981" strokeWidth="5" strokeLinecap="round" />
+                                    <path d="M14 90 L52 62" stroke="#a7f3d0" strokeWidth="2" strokeDasharray="6 5" strokeLinecap="round" />
+                                    <circle cx="60" cy="60" r="14" fill="#064e3b" stroke="#6ee7b7" strokeWidth="2.8" />
+                                    <polyline points="52,60 58,66 70,53" stroke="#ecfdf5" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+                                </svg>
+                            )}
+                        </div>
+                        <h3 className="fx-title">{escenaFx.titulo}</h3>
+                        {escenaFx.subtitulo && <p className="fx-subtitle">{escenaFx.subtitulo}</p>}
+                    </button>
+                </div>
+            )}
 
             {/* Modal 1: Reinserción secreta del Michi Explosivo (DEFUSE) */}
             {estoyDesactivando && (

@@ -1,7 +1,11 @@
 // frontend/src/services/socket.js
 import { io } from 'socket.io-client';
 
-const SOCKET_URL = 'https://proyecto-pis-814769346481.europe-southwest1.run.app';
+const PROD_BACKEND_URL = 'https://proyecto-pis-814769346481.europe-southwest1.run.app';
+const SOCKET_URL = (
+    import.meta.env.VITE_BACKEND_URL
+    || (import.meta.env.DEV ? 'http://localhost:8080' : PROD_BACKEND_URL)
+).replace(/\/$/, '');
 
 let socketInstance = null;
 
