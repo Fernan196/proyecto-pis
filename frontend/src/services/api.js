@@ -1,5 +1,10 @@
 // frontend/src/services/api.js
-const API_URL = 'https://proyecto-pis-814769346481.europe-southwest1.run.app/api';
+const PROD_BACKEND_URL = 'https://proyecto-pis-814769346481.europe-southwest1.run.app';
+const BACKEND_BASE_URL = (
+    import.meta.env.VITE_BACKEND_URL
+    || (import.meta.env.DEV ? 'http://localhost:8080' : PROD_BACKEND_URL)
+).replace(/\/$/, '');
+const API_URL = `${BACKEND_BASE_URL}/api`;
 
 async function requestJson(path, options = {}, defaultError = 'Error en la petición') {
     const response = await fetch(`${API_URL}${path}`, options);

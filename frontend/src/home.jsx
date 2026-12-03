@@ -110,7 +110,7 @@ export default function Home() {
                     <div className="hero-cards-stage" aria-hidden="true">
                         {CARTAS_DESTACADAS.map((tipo, index) => (
                             <div key={tipo} className={`hero-card-slot hero-card-slot-${index + 1}`}>
-                                <MichiCard tipo={tipo} compacta disabled />
+                                <MichiCard tipo={tipo} compacta disabled volteable={false} />
                             </div>
                         ))}
                     </div>

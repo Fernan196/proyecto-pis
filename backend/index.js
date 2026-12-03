@@ -21,6 +21,11 @@ const server = http.createServer(app);
 const PORT = process.env.PORT || 8080;
 const FRONTEND_URL = process.env.FRONTEND_URL || 'https://proyecto-pis.vercel.app';
 const BACKEND_URL = process.env.BACKEND_URL || `http://localhost:${PORT}`;
+const ALLOWED_ORIGINS = Array.from(new Set([
+    FRONTEND_URL,
+    'http://localhost:5173',
+    'http://127.0.0.1:5173'
+]));
 
 const mailer = createMailer({
     emailUser: process.env.EMAIL_USER,
@@ -35,15 +40,18 @@ const googleAuth = createGoogleAuth({
 const userLogic = createUserLogic({ userRepo, mailer, logger });
 
 const io = new Server(server, {
-    cors: { origin: FRONTEND_URL, credentials: true }
+    cors: { origin: ALLOWED_ORIGINS, credentials: true }
 });
 socketManager.configurarSocketIO(io);
 
-app.use(cors({ origin: FRONTEND_URL, credentials: true }));
+app.use(cors({ origin: ALLOWED_ORIGINS, credentials: true }));
 app.use(express.json());
 
 mongoose.connect(process.env.MONGODB_URI)
-    .then(() => logger.registrarEvento('DB_CONECTADA', { motor: 'MongoDB Atlas' }))
+    .then(() => logger.registrarEvento('DB_CONECTADA', {
+        motor: mongoose.connection.host || 'MongoDB',
+        baseDeDatos: mongoose.connection.name
+    }))
     .catch(err => logger.registrarError('DB_ERROR_CONEXION', err));
 
 // 1. Registro

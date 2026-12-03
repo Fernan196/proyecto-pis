@@ -42,13 +42,14 @@ La aplicación cliente (`frontend/src/`) separa la interfaz gráfica de la comun
    - [`frontend/src/login.jsx`](../frontend/src/login.jsx): formulario de acceso local con cabecera de marca, validación tras interacción, soporte completo de `autocomplete`, lectura de retorno OAuth/confirmación y accesos a Google y GitHub OAuth.
    - [`frontend/src/register.jsx`](../frontend/src/register.jsx): formulario de registro local con cabecera unificada, validación en cliente, indicador visual de fortaleza de contraseña y coincidencia, y accesos directos de OAuth con Google y GitHub.
    - [`frontend/src/dashboard.jsx`](../frontend/src/dashboard.jsx): panel de usuario autenticado, Lobby en tiempo real de *Michis Explosivos* (crear/unirse/salir/iniciar sala), aviso de reconexión tras recarga, tabla de Ranking de jugadores y panel de administración para el rol `admin`.
-   - [`frontend/src/gameBoard.jsx`](../frontend/src/gameBoard.jsx): tablero interactivo de partida en `/partida/:codigo` con vista de rivales, mazo con riesgo de bomba, descartes, mano del jugador, controles de `DEFUSE` / `SEE_FUTURE` / objetivo rival e historial lateral.
-   - [`frontend/src/michiCard.jsx`](../frontend/src/michiCard.jsx): componente reutilizable de cartas SVG originales de estilo neón/cartoon (`INFO_CARTAS`).
+   - [`frontend/src/gameBoard.jsx`](../frontend/src/gameBoard.jsx): tablero 3D interactivo de partida en `/partida/:codigo` con indicador de sentido de giro, barra en vivo de reacción `NOPE` (*¡Alto ahí! / ¡Yup!*) con cuenta atrás de 5 s, mazo 3D apilado, descartes animados, mano en abanico interactivo, modales (`DEFUSE`, `SEE_FUTURE`, combo `2x`/`3x`, abandono limpio, victoria y reglas), interruptor de audio e historial lateral.
+   - [`frontend/src/michiCard.jsx`](../frontend/src/michiCard.jsx): componente 3D volteable (`rotateY(180deg)`) de cartas SVG originales con animaciones por tipo, pictograma simplificado en la cara frontal y descripción completa con botón `↻`/clic derecho en el reverso (`INFO_CARTAS`, 13 cartas).
    - [`frontend/src/protectedRoutes.jsx`](../frontend/src/protectedRoutes.jsx): componente de guarda que redirige a `/login` si no existe credencial de sesión en `localStorage`.
    - Estilos en [`frontend/src/index.css`](../frontend/src/index.css) y [`frontend/src/App.css`](../frontend/src/App.css).
-2. **Cliente de comunicación**:
-   - [`frontend/src/services/api.js`](../frontend/src/services/api.js): concentra las llamadas `fetch` hacia la API REST (autenticación, usuarios, salas del lobby, partidas, reconexión y ranking).
+2. **Cliente de comunicación y utilidades**:
+   - [`frontend/src/services/api.js`](../frontend/src/services/api.js): concentra las llamadas `fetch` hacia la API REST (autenticación, usuarios, salas del lobby, partidas, `NOPE`, abandono, reconexión y ranking).
    - [`frontend/src/services/socket.js`](../frontend/src/services/socket.js): encapsula el cliente `socket.io-client` autenticado mediante JWT para suscribirse a salas y enviar o recibir jugadas en tiempo real.
+   - [`frontend/src/services/soundEffects.js`](../frontend/src/services/soundEffects.js): sintetizador ligero de efectos de sonido mediante Web Audio API sin archivos externos, con preferencia persistida en `localStorage`.
 
 ## 3. Frontera exacta entre capas
 
